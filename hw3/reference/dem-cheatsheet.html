@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DEM cheat sheet · HA3</title><link rel="stylesheet" href="../assets/style.css"></head>
+<body><main>
+<header class="lesson"><div class="kicker">Reference</div><h1>DEM cheat sheet</h1>
+<p class="lede">The whole method on one page. Terms as in the <a href="glossary.html">glossary</a>.</p></header>
+
+<h2>The pipeline</h2>
+<p class="math">X → <b>N</b>(X) → <b>u</b> = g·<b>N</b> → ε = sym∇<b>u</b> (autograd) → σ = C:ε → Π = ∫½σ:ε − ∫<b>t</b>·<b>u</b> → backprop → step</p>
+
+<h2>Dirichlet transforms (plate L × H)</h2>
+<table>
+<tr><th>Clamp</th><th>g(x, y)</th></tr>
+<tr><td>left end x = 0</td><td><code>X[:, 0:1] / L</code></td></tr>
+<tr><td>bottom end y = 0</td><td><code>X[:, 1:2] / H</code></td></tr>
+</table>
+
+<h2>Training loop skeleton</h2>
+<pre><code>model = DEMNet().double()
+opt = torch.optim.Adam(model.parameters(), lr=1e-3)
+for it in range(n_iter):
+    u = displacement(model, X, bc)          # transform applied
+    loss = potential_energy(u, X, load)     # Π = U − W
+    opt.zero_grad(); loss.backward(); opt.step()</code></pre>
+
+<h2>Sanity checks</h2>
+<table>
+<tr><th>Check</th><th>Expected</th></tr>
+<tr><td>U / W after convergence</td><td>≈ 0.5 (Clapeyron)</td></tr>
+<tr><td>sign of Π</td><td>negative, Π ≈ −U</td></tr>
+<tr><td>u on clamped edge</td><td>exactly 0</td></tr>
+<tr><td>tension, clamp left, ε<sub>max</sub> ≈ 0.1, L = 5</td><td>u<sub>x</sub>(right) ≈ 0.49 (Π ≈ −0.81)</td></tr>
+</table>
+
+<h2>Common errors</h2>
+<table>
+<tr><th>Symptom</th><th>Cause → fix</th></tr>
+<tr><td><code>mat1 and mat2 must have the same dtype</code></td><td>X is float64, net is float32 → <code>model.double()</code></td></tr>
+<tr><td>loss → −∞</td><td>Dirichlet transform missing → rigid-body drift</td></tr>
+<tr><td>grad is None / One of the differentiated Tensors…</td><td>u not computed from the <code>X</code> that has <code>requires_grad</code></td></tr>
+</table>
+</main></body></html>

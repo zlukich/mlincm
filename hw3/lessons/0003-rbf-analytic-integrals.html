@@ -1,0 +1,215 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lesson 3 · Analytic integrals: the energy becomes ½wᵀKw − fᵀw</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<main>
+<header class="lesson">
+  <div class="kicker">Lesson 3 · HA3 task 5b, part 2 · about 40 minutes</div>
+  <h1>Analytic integrals: the energy becomes \(\tfrac12\,\mathbf w^\top K\mathbf w-\mathbf f^\top\mathbf w\)</h1>
+  <p class="lede">The task sheet wants the integrals computed "analytically as a weighted sum of the analytic integrals of the kernels". Do that, and something remarkable falls out: a stiffness matrix. This lesson builds it, checks it against your trapezoid rule, and shows what it tells you about choosing \(h\) and \(\alpha\).</p>
+  <p class="meta">Builds on: <a href="0002-rbf-network-analytic-derivatives.html">Lesson 2</a> · Uses: <a href="../reference/glossary.html">Glossary</a> · <a href="../reference/rbf-cheatsheet.html">RBF cheat sheet</a></p>
+</header>
+
+<h2>1 · Why the energy is a quadratic in the weights</h2>
+<p>Stack the weights into one vector \(\mathbf w=[\mathbf w_x;\mathbf w_y]\). Then, following Lesson 2:</p>
+<ul>
+<li>\(\mathbf u\) is <b>linear</b> in \(\mathbf w\), so the strain \(\varepsilon\) is linear in \(\mathbf w\) too.</li>
+<li>The strain energy \(U=\int\tfrac12\sigma:\varepsilon\) is <b>quadratic</b> in \(\mathbf w\): a double weighted sum over pairs of kernels.</li>
+<li>The external work \(W=\int\mathbf t\cdot\mathbf u\) is <b>linear</b> in \(\mathbf w\): a single weighted sum.</li>
+</ul>
+\[ \Pi(\mathbf w)=\underbrace{\tfrac12\sum_{k,l} w_k\,K_{kl}\,w_l}_{U}\;-\;\underbrace{\sum_k f_k\,w_k}_{W}=\tfrac12\,\mathbf w^\top K\mathbf w-\mathbf f^\top\mathbf w \]
+<p>Each \(K_{kl}\) is an integral of a product of two kernel derivatives, and each \(f_k\) is an integral of one kernel along the loaded edge. Both have closed forms. This is "weighted sums of analytic integrals of the kernels". Since \(U\) is quadratic, the weighted sum runs over <em>pairs</em> of kernels.</p>
+<div class="box key">
+<h3>You have rebuilt the Ritz method</h3>
+<p>Minimising \(\Pi\) over a fixed set of basis functions is the classical Ritz method, the same principle behind FEM. \(K\) is a stiffness matrix and \(\mathbf f\) a load vector. Two consequences for your report:</p>
+<ul>
+<li><b>Upper bound.</b> With exact integration, \(\Pi_{\text{RBF}}\ge\Pi_{\text{exact}}\). A <em>lower</em> \(\Pi\) means a <em>better</em> approximation, so you can compare hyperparameters by \(\Pi\) alone.</li>
+<li><b>Exact reference.</b> The minimum satisfies \(K\mathbf w=\mathbf f\). One <code>torch.linalg.solve</code> gives the optimum your training loop should reach, which is an ideal check on the optimiser.</li>
+</ul>
+</div>
+<p class="sidenote">Interpretation check: this is my reading of "weighted sum of analytic integrals" for a quadratic energy. Confirm with your supervisor that this is what they mean. It is a good question to ask.</p>
+
+<h2>2 · From 2D integrals to 1D integrals</h2>
+<p>Every kernel factors as \(\varphi_k=A_i(x)B_j(y)\) on a rectangle (Lesson 2). So every 2D integral splits into a product of two 1D integrals:</p>
+\[ \int_0^L\!\!\int_0^H \partial_x\varphi_k\,\partial_x\varphi_l\;dy\,dx=\underbrace{\int_0^L A_i'A_{i'}'\,dx}_{G^x_{11}[i,i']}\;\cdot\;\underbrace{\int_0^H B_jB_{j'}\,dy}_{G^y_{00}[j,j']} \]
+<p>So you need four small 1D <a href="../reference/glossary.html#gram">Gram matrices</a> per direction: \(G_{pq}[i,l]=\int A_i^{(p)}A_l^{(q)}\), with \(p,q\in\{0,1\}\) meaning "value" or "derivative". The 2D matrix is the Kronecker product, which matches the ordering <code>k = i·my + j</code>:</p>
+\[ \Big[\textstyle\int\partial_x\varphi_k\,\partial_x\varphi_l\Big]_{kl}=G^x_{11}\otimes G^y_{00}\quad(\texttt{torch.kron}) \]
+<p>Inserting your plane-strain Hooke law, \(\psi=\mu(\varepsilon_{xx}^2+\varepsilon_{yy}^2+2\varepsilon_{xy}^2)+\tfrac\lambda2(\varepsilon_{xx}+\varepsilon_{yy})^2\), gives the blocks</p>
+\[ \begin{aligned} K_{xx}&=(2\mu+\lambda)\,G^x_{11}\!\otimes G^y_{00}+\mu\,G^x_{00}\!\otimes G^y_{11}\\ K_{yy}&=(2\mu+\lambda)\,G^x_{00}\!\otimes G^y_{11}+\mu\,G^x_{11}\!\otimes G^y_{00}\\ K_{xy}&=\lambda\,G^x_{10}\!\otimes G^y_{01}+\mu\,G^x_{01}\!\otimes G^y_{10} \end{aligned} \qquad K=\begin{bmatrix}K_{xx}&K_{xy}\\K_{xy}^\top&K_{yy}\end{bmatrix} \]
+
+<h2>3 · The one 1D integral you need</h2>
+<p><b>Step 1, product of two Gaussians.</b> The product of two Gaussians is one Gaussian, centred at the midpoint \(m=\tfrac{c_i+c_l}2\):</p>
+\[ a_i(x)\,a_l(x)=e^{-(c_i-c_l)^2/4s^2}\;e^{-(x-m)^2/s^2} \]
+<p><b>Step 2, polynomial factors.</b> The clamp factor and the derivatives only add polynomial factors (Lesson 2: \(A=p(x)\,a\), \(A'=q(x)\,a\) with \(p,q\) of degree ≤ 2). Every Gram entry is therefore \(\sum_n \text{coef}_n\,J_n\) with the Gaussian moments</p>
+\[ J_n=\int_0^{L} x^n e^{-(x-m)^2/s^2}dx,\qquad n=0,\dots,4. \]
+<p><b>Step 3, moments in closed form.</b> Substitute \(t=x-m\). With \(T_j=\int_a^b t^je^{-t^2/s^2}dt\) and \(a=-m,\ b=L-m\):</p>
+\[ T_0=\tfrac{\sqrt\pi\,s}{2}\big[\operatorname{erf}(\tfrac bs)-\operatorname{erf}(\tfrac as)\big],\quad T_1=-\tfrac{s^2}{2}\big[e^{-t^2/s^2}\big]_a^b,\quad T_j=-\tfrac{s^2}{2}\big[t^{j-1}e^{-t^2/s^2}\big]_a^b+\tfrac{s^2}{2}(j-1)\,T_{j-2} \]
+<p>and \(J_n=\sum_j\binom nj m^{n-j}T_j\). The recursion is ordinary integration by parts. <code>torch.erf</code> is the only special function involved.</p>
+<p><b>External work.</b> Tension on \(x=L\): there the clamp factor is \(x/L=1\), so \(f_k=T\,a_i(L)\int_0^HB_j\,dy\). This is a single 1D integral again (the \(n\le2\) moments). Shear on the top edge works the same way with the roles of x and y swapped.</p>
+
+<h2>4 · Your turn</h2>
+<div class="box task">
+<h3>Task (≈ 25 min)</h3>
+<ol>
+<li>Implement <code>gauss_moments</code>, <code>gram_1d</code> and <code>assemble(rbf, load_case)</code>, which returns <code>K</code> and <code>f</code>.</li>
+<li><b>Feedback loop 1 (integrals):</b> compute one Gram matrix also with <code>torch.trapezoid</code> on 20,001 points. The maximum difference should be about 1e-8. That is the trapezoid error, not yours.</li>
+<li><b>Feedback loop 2 (energy):</b> <code>w = torch.linalg.solve(K, f)</code>. Load it into your Lesson-2 <code>RBFNN</code> and evaluate the trapezoid energy. Both \(\Pi\) values should agree to about 1e-3.</li>
+<li>Train with <code>loss = 0.5*w@K@w - f@w</code> (Adam), and watch it approach the solve result.</li>
+</ol>
+</div>
+<details>
+<summary>Show a reference solution (works with the Lesson-2 <code>RBFNN</code>)</summary>
+<pre><code>import math
+
+def gauss_moments(m, s, lo, hi, nmax=4):
+    &quot;&quot;&quot;Input: centres m (any shape), width s, interval [lo,hi]. Output: list J_n = int_lo^hi x^n exp(-(x-m)^2/s^2) dx, n=0..nmax.
+    Substitute t = x - m: T_0 via erf, T_1 closed form, T_j by recursion (integration by parts), then binomial back to x^n.&quot;&quot;&quot;
+    a, b = lo - m, hi - m
+    ea, eb = torch.exp(-a**2/s**2), torch.exp(-b**2/s**2)
+    Tt = [s*math.sqrt(math.pi)/2*(torch.erf(b/s) - torch.erf(a/s)), -s**2/2*(eb - ea)]
+    for j in range(2, nmax+1):
+        Tt.append(-s**2/2*(b**(j-1)*eb - a**(j-1)*ea) + s**2/2*(j-1)*Tt[j-2])
+    return [sum(math.comb(n, j)*m**(n-j)*Tt[j] for j in range(n+1)) for n in range(nmax+1)]
+
+def factor_polys(c, s, Lc, clamped):
+    &quot;&quot;&quot;Polynomial factors (coeffs of 1, x, x^2) with A_i = p_i(x) a_i(x) and A_i&#x27; = q_i(x) a_i(x), a_i = exp(-(x-c_i)^2/2s^2).&quot;&quot;&quot;
+    o, z = torch.ones_like(c), torch.zeros_like(c)
+    if clamped:   # A = (x/Lc) a  -&gt;  A&#x27; = a/Lc - x(x-c)/(Lc s^2) a
+        return torch.stack([z, o/Lc, z], 1), torch.stack([o/Lc, c/(Lc*s**2), -o/(Lc*s**2)], 1)
+    return torch.stack([o, z, z], 1), torch.stack([c/s**2, -o/s**2, z], 1)
+
+def gram_1d(c, s, Lc, clamped):
+    &quot;&quot;&quot;Output: dict G[(p,q)] (n_c, n_c) with G[(p,q)][i,l] = int_0^Lc A_i^(p) A_l^(q) dx, p,q in {0: value, 1: derivative}.&quot;&quot;&quot;
+    P = dict(zip((0, 1), factor_polys(c, s, Lc, clamped)))
+    ci, cl = c[:, None], c[None, :]
+    pref = torch.exp(-(ci - cl)**2/(4*s**2))                    # a_i a_l = pref * exp(-(x-m)^2/s^2)
+    J = gauss_moments((ci + cl)/2, s, 0.0, Lc)                  # moments around midpoint m
+    G = {}
+    for p in (0, 1):
+        for q in (0, 1):
+            coef = [sum(P[p][:, None, i]*P[q][None, :, n-i] for i in range(3) if 0 &lt;= n-i &lt; 3) for n in range(5)]
+            G[(p, q)] = pref*sum(coef[n]*J[n] for n in range(5))
+    return G
+
+def edge_integral_1d(c, s, Lc, clamped):
+    &quot;&quot;&quot;Output: (n_c,) int_0^Lc A_i dx (needed for the external work).&quot;&quot;&quot;
+    p, _ = factor_polys(c, s, Lc, clamped)
+    J = gauss_moments(c, math.sqrt(2)*s, 0.0, Lc, nmax=2)       # a_i = exp(-(x-c)^2/(sqrt2 s)^2)
+    return sum(p[:, n]*J[n] for n in range(3))
+
+def assemble(rbf, load_case=&quot;tension&quot;, E=10.0, nu=0.3):
+    &quot;&quot;&quot;Input: RBFNN (centres, width, bc). Output: K (2K,2K), f (2K,) with Pi(w) = 1/2 w^T K w - f^T w, w = [w_x; w_y].&quot;&quot;&quot;
+    mu = E/(2*(1+nu)); lam = E*nu/((1+nu)*(1-2*nu))             # plane strain, as in hookes_law
+    Gx = gram_1d(rbf.cx, rbf.s, L, rbf.bc == &quot;left&quot;)
+    Gy = gram_1d(rbf.cy, rbf.s, H, rbf.bc == &quot;bottom&quot;)
+    k = torch.kron                                               # kernel (i,j) -&gt; k = i*my + j
+    Kxx = (2*mu+lam)*k(Gx[1,1], Gy[0,0]) + mu*k(Gx[0,0], Gy[1,1])
+    Kyy = (2*mu+lam)*k(Gx[0,0], Gy[1,1]) + mu*k(Gx[1,1], Gy[0,0])
+    Kxy = lam*k(Gx[1,0], Gy[0,1]) + mu*k(Gx[0,1], Gy[1,0])
+    K = torch.cat([torch.cat([Kxx, Kxy], 1), torch.cat([Kxy.T, Kyy], 1)], 0)
+    n = Kxx.shape[0]; f = torch.zeros(2*n, dtype=K.dtype)
+    if load_case == &quot;tension&quot;:     # t = (T,0) on x = L:  W = T * sum_k w_xk A_i(L) int B_j dy
+        a_L = torch.exp(-(L - rbf.cx)**2/(2*rbf.s**2))                  # A_i(L); clamp factor x/L = 1 there
+        f[:n] = tension[0]*k(a_L, edge_integral_1d(rbf.cy, rbf.s, H, rbf.bc == &quot;bottom&quot;))
+    else:                          # t = (tau,0) on y = H
+        b_H = torch.exp(-(H - rbf.cy)**2/(2*rbf.s**2))                  # B_j(H); clamp factor y/H = 1 there
+        f[:n] = shear[0]*k(edge_integral_1d(rbf.cx, rbf.s, L, rbf.bc == &quot;left&quot;), b_H)
+    return K, f
+
+# --- check against the exact minimum and the trapezoid rule ---
+rbf = RBFNN(h=0.5, alpha=1.5, bc="left")
+K, f = assemble(rbf, "tension")
+w = torch.linalg.solve(K, f)                       # exact minimiser (Ritz)
+print("Pi analytic:", (0.5*w@K@w - f@w).item())    # -0.80945
+with torch.no_grad():
+    rbf.w.copy_(torch.stack([w[:len(w)//2], w[len(w)//2:]], 1))
+u, eps = rbf.u_and_strain(rbf.basis(X.detach()))
+print("Pi trapezoid:", (strain_energy_eps(eps) - external_work(u, "tension")).item())   # -0.80952
+
+# --- training on the analytic energy ---
+w = torch.zeros_like(f, requires_grad=True)
+opt = torch.optim.Adam([w], lr=1e-2)
+for it in range(5001):
+    loss = 0.5*w@K@w - f@w
+    opt.zero_grad(); loss.backward(); opt.step()</code></pre>
+</details>
+
+<h3>Check your numbers</h3>
+<table>
+<tr><th>h = 0.5, α = 1.5</th><th>Π analytic (solve)</th><th>Π trapezoid, same w</th></tr>
+<tr><td>tension, clamped left</td><td>−0.80945</td><td>−0.80952</td></tr>
+<tr><td>shear, clamped bottom</td><td>−1.90866</td><td>−1.90776</td></tr>
+<tr><td>shear, clamped left</td><td>−1.53595</td><td>−1.53471</td></tr>
+<tr><td>tension, clamped bottom</td><td>−0.63536</td><td>−0.63509</td></tr>
+</table>
+<p class="sidenote">Training on \(\tfrac12\mathbf w^\top K\mathbf w-\mathbf f^\top\mathbf w\) (tension): Adam 1e-2 reaches −0.7985 after 1000 and −0.8066 after 5000 iterations, and L-BFGS reaches −0.8088 after 4×500. Both creep, and §5 explains why. Each step now costs microseconds, because there are no 10,000 sample points any more.</p>
+
+<h2>5 · What \(K\) tells you about \(h\) and \(\alpha\)</h2>
+<p>Exact minima for this basis, and the condition number of \(K\) (my runs, tension, clamped left; NN result: −0.812):</p>
+<table>
+<tr><th>h</th><th>α = 0.5</th><th>α = 1.0</th><th>α = 1.5</th><th>cond(K) at α = 1.5</th></tr>
+<tr><td>1.0</td><td>−0.703</td><td>−0.767</td><td>−0.807</td><td>1.6e9</td></tr>
+<tr><td>0.5</td><td>−0.581</td><td>−0.732</td><td>−0.809</td><td>3.4e12</td></tr>
+<tr><td>0.25</td><td>−0.382</td><td>−0.653</td><td>−0.809</td><td>1.8e15</td></tr>
+</table>
+<ul>
+<li><b>Lower Π is better</b> (Ritz upper bound): wide kernels win clearly. Narrow kernels get <em>worse</em> as \(h\) shrinks, which is the strain ripple from the Lesson-2 widget.</li>
+<li><b>The price is conditioning.</b> cond(K) grows by orders of magnitude, and at 1e15 you are at the limit of float64. This is also why Adam and L-BFGS crawl: gradient methods slow down as the condition number grows.</li>
+<li>For task 7: choose \(h,\alpha\) "at the edge of ill-conditioning", report Π <em>and</em> cond(K), and cite the trade-off (<a href="https://www.colorado.edu/amath/sites/default/files/attached-files/siscmanuscript.pdf">Fornberg, Larsson &amp; Flyer</a>).</li>
+<li><b>Careful with U/W.</b> It equals exactly 0.500 at <em>every</em> exact minimum, even a bad one (α = 0.5). Clapeyron's ratio only tells you the optimiser has finished. Π tells you how good the basis is.</li>
+</ul>
+
+<h2>6 · Retrieval check</h2>
+<div class="quiz">
+  <div class="q" data-answer="2">
+    <p>Why do the 2D integrals over the plate reduce to products of 1D integrals?</p>
+    <button class="opt">The plate is thin so the y direction vanishes</button>
+    <button class="opt">Trapezoid rule is applied separately along both grid axes</button>
+    <button class="opt">Each kernel factors into an x and y part</button>
+    <div class="why">Gaussian kernels on a rectangle are separable, φ = A(x)B(y), and the clamp factor depends on one coordinate only.</div>
+  </div>
+  <div class="q" data-answer="1">
+    <p>Both values come from exact solves with the same h: Π = −0.732 (α = 1.0) and Π = −0.809 (α = 1.5). Which is more accurate?</p>
+    <button class="opt">α = 1.0: a higher Π means a stiffer, safer solution</button>
+    <button class="opt">α = 1.5: a lower Π means closer to the exact one</button>
+    <button class="opt">Neither: Π values from different kernel widths are incomparable</button>
+    <div class="why">With exact integration, every Ritz solution's Π is at or above the exact minimum, so the lower value is the better one.</div>
+  </div>
+  <div class="q" data-answer="0">
+    <p>After an exact solve of K w = f you get U/W = 0.500. What does that prove?</p>
+    <button class="opt">Only that the minimum within this basis was found</button>
+    <button class="opt">That the displacement field matches the exact elasticity solution</button>
+    <button class="opt">That the kernel width and spacing are chosen optimally</button>
+    <div class="why">From K w = f: U = ½wᵀKw = ½fᵀw = ½W. That holds for any basis, good or bad.</div>
+  </div>
+  <div class="q" data-answer="2">
+    <p>You widen the kernels from α = 1.5 to α = 3 at h = 0.25. What is the main risk?</p>
+    <button class="opt">Kernels overlap too little and the strain field ripples</button>
+    <button class="opt">The external work integral no longer has a closed form</button>
+    <button class="opt">K becomes nearly singular, so the computed weights become unreliable</button>
+    <div class="why">Wider Gaussians look more and more alike, so the columns of K become nearly dependent. Already at α = 1.5 cond(K) ≈ 1e15.</div>
+  </div>
+  <div class="score"></div>
+</div>
+
+<h2>Read next</h2>
+<p><b>Primary source:</b> the Ritz method as the foundation of FEM, in any FEM textbook chapter on variational methods. For the RBF side, read §1–2 of <a href="https://www.colorado.edu/amath/sites/default/files/attached-files/siscmanuscript.pdf">Fornberg, Larsson &amp; Flyer</a>. For the SEM idea as the course cites it: <a href="https://doi.org/10.1007/s00707-022-03174-x">Liang, Gao &amp; Li 2022</a>.</p>
+
+<footer class="ask">
+<b>Stuck or unsure?</b> Ask Claude, for example "derive G₁₀ for me step by step", "why is it kron and not outer?", or "how do I report cond(K) in my hyperparameter search?".
+</footer>
+
+<nav class="course">
+  <a href="0002-rbf-network-analytic-derivatives.html">← Lesson 2: RBF network, analytic derivatives</a>
+  <span>Next: analytical reference solutions (coming)</span>
+</nav>
+</main>
+<script src="../assets/quiz.js"></script>
+<script src="../assets/math.js"></script>
+</body>
+</html>
