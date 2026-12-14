@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Glossary · DEM for HA3</title><link rel="stylesheet" href="../assets/style.css"></head>
+<body><main>
+<header class="lesson"><div class="kicker">Reference</div><h1>Glossary</h1>
+<p class="lede">The terms every lesson uses. One meaning per term.</p></header>
+<table>
+<tr><th style="width:28%">Term</th><th>Meaning</th></tr>
+<tr id="dem"><td>Deep Energy Method (DEM)</td><td>A neural network represents the displacement field <b>u</b>(x); training minimises the total potential energy Π directly. <a href="https://arxiv.org/abs/1908.10407">Samaniego et al. 2020</a></td></tr>
+<tr id="potential"><td>Total potential energy Π</td><td>Π = U − W: strain energy minus the work of the external loads. The equilibrium field minimises Π over the admissible fields.</td></tr>
+<tr id="strain-energy"><td>Strain energy U</td><td>U = ∫<sub>Ω</sub> ½ σ:ε dA (per unit thickness in 2D). The code: <code>strain_energy</code>.</td></tr>
+<tr id="work"><td>External work W</td><td>W = ∫<sub>Γ<sub>N</sub></sub> <b>t</b>·<b>u</b> ds, the work of the boundary tractions. The code: <code>external_work</code>.</td></tr>
+<tr id="admissible"><td>Admissible field</td><td>A displacement field that satisfies all Dirichlet conditions. Only these fields compete in the minimisation.</td></tr>
+<tr id="dirichlet"><td>Dirichlet BC (essential)</td><td>A prescribed displacement, e.g. a clamped edge (<b>u</b> = 0). In DEM it is enforced <em>a priori</em> through the output transform.</td></tr>
+<tr id="neumann"><td>Neumann BC (natural)</td><td>A prescribed traction <b>t</b>. It enters Π through W, so nothing extra is needed.</td></tr>
+<tr id="transform"><td>Output transform</td><td><b>u</b> = g(x)·<b>N</b>(x), with g = 0 on the Dirichlet boundary, e.g. g = x/L for a clamped left end. A special case of distance functions (<a href="https://arxiv.org/abs/2104.08426">Sukumar &amp; Srivastava</a>).</td></tr>
+<tr id="clapeyron"><td>Clapeyron's theorem</td><td>Linear elasticity with zero prescribed displacements: at equilibrium 2U = W, so Π<sub>min</sub> = −U. A cheap convergence check.</td></tr>
+<tr id="autograd"><td>autograd</td><td>PyTorch's automatic differentiation. <code>torch.autograd.grad(u, X, create_graph=True)</code> gives ∂u/∂X and keeps the graph, so the loss built from it can still be backpropagated.</td></tr>
+<tr id="rbfnn"><td>RBF network (RBFNN)</td><td>A single hidden layer of radial kernels; the output is a weighted sum of them. In HA3 the centres and the width are fixed and only the weights are trained. The course calls the energy version the <em>Shallow Energy Method</em> (SEM).</td></tr>
+<tr id="kernel"><td>Kernel φ<sub>k</sub></td><td>A Gaussian bump exp(−‖x−c<sub>k</sub>‖²/2s²) around a centre c<sub>k</sub>.</td></tr>
+<tr id="spacing"><td>Spacing h, shape factor α</td><td>h is the distance between centres; the width is s = αh. These are the two RBF hyperparameters.</td></tr>
+<tr id="separable"><td>Separable</td><td>φ(x,y) = A(x)·B(y). It turns 2D derivatives and integrals into 1D ones.</td></tr>
+<tr id="gram"><td>Gram matrix G<sub>pq</sub></td><td>1D integrals of products of kernels or their derivatives, G<sub>pq</sub>[i,l] = ∫A<sub>i</sub><sup>(p)</sup>A<sub>l</sub><sup>(q)</sup>. Combined into K via Kronecker products.</td></tr>
+<tr id="stiffness"><td>Stiffness matrix K, load vector f</td><td>Π = ½wᵀKw − fᵀw for a model that is linear in its weights. The minimum solves Kw = f.</td></tr>
+<tr id="ritz"><td>Ritz method</td><td>Minimise Π over a fixed set of basis functions. With exact integration, Π<sub>approx</sub> ≥ Π<sub>exact</sub> (upper bound).</td></tr>
+<tr id="cond"><td>Condition number cond(K)</td><td>The ratio of the largest to the smallest singular value. Large means near-singular: weights become unreliable and gradient descent slows down. Near 1e16 is the float64 limit.</td></tr>
+</table>
+<p class="sidenote">The glossary grows with each lesson. Lesson 1: DEM terms. Lessons 2–3: RBF terms.</p>
+</main></body></html>

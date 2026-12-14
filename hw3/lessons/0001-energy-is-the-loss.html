@@ -1,0 +1,149 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lesson 1 · The energy is the loss</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<main>
+<header class="lesson">
+  <div class="kicker">Lesson 1 · HA3 task 5a · about 25 minutes</div>
+  <h1>The energy is the loss: clamp the network, then train it</h1>
+  <p class="lede">You already wrote <code>potential_energy(u, X)</code>. That function <em>is</em> your loss. Today you build a network whose output always respects the clamp, train it, and check the result with a one-line physics test.</p>
+  <p class="meta">Uses: <a href="../reference/glossary.html">Glossary</a> · <a href="../reference/dem-cheatsheet.html">DEM cheat sheet</a></p>
+</header>
+
+<h2>1 · Why the energy can be the loss</h2>
+<p>The principle of minimum potential energy says: among all displacement fields that satisfy the displacement boundary conditions (the <a href="../reference/glossary.html#admissible">admissible</a> fields), the one in equilibrium minimises</p>
+<p class="math">Π[<b>u</b>] = U[<b>u</b>] − W[<b>u</b>] = ∫<sub>Ω</sub> ½ σ:ε dA − ∫<sub>Γ<sub>N</sub></sub> <b>t</b>·<b>u</b> ds</p>
+<p>The Deep Energy Method uses this directly: let a network produce <b>u</b>, evaluate Π with numerical integration, and let the optimiser push Π down. No PDE residual and no second derivatives are needed, only the first derivatives in ε (<a href="https://arxiv.org/abs/1908.10407">Samaniego et al. 2020</a>).</p>
+
+<div class="box key">
+<h3>The key asymmetry</h3>
+<p>The two kinds of boundary condition get into the method in different ways:</p>
+<ul>
+<li><b>Neumann (traction)</b> is <em>natural</em>: it is already in Π through the work term W. Your <code>external_work</code> takes care of it.</li>
+<li><b>Dirichlet (displacement)</b> is <em>essential</em>: it decides which fields are allowed at all. The minimisation is only valid over admissible fields, so the network output itself has to satisfy it.</li>
+</ul>
+<p>What happens if you forget the clamp: under tension, a rigid shift of the whole plate to the right raises W but leaves U unchanged (rigid motion causes no strain). So Π → −∞, and the loss diverges.</p>
+</div>
+
+<h2>2 · Make the clamp impossible to violate</h2>
+<p>Multiply the raw network output <b>N</b>(x, y) by a function that is zero on the clamped edge and nonzero everywhere else:</p>
+<table>
+<tr><th>Boundary condition</th><th>Transform</th><th>Why it works</th></tr>
+<tr><td>clamped left end (x = 0)</td><td><code>u = (x / L) · N(x, y)</code></td><td>x/L = 0 on the left edge, whatever N is</td></tr>
+<tr><td>clamped bottom end (y = 0)</td><td><code>u = (y / H) · N(x, y)</code></td><td>y/H = 0 on the bottom edge, whatever N is</td></tr>
+</table>
+<p>Dividing by L or H keeps the factor between 0 and 1, so the network output keeps a sensible scale. This is the simplest case of a general idea: multiply by a <em>distance function</em> to the Dirichlet boundary (<a href="https://arxiv.org/abs/2104.08426">Sukumar &amp; Srivastava 2022</a>). In your report you can say that the boundary condition is satisfied <em>a priori</em> (exactly, by construction), not through a penalty term.</p>
+
+<h2>3 · Your turn: write it in <code>DEM.ipynb</code></h2>
+<div class="box task">
+<h3>Task (≈ 15 min)</h3>
+<ol>
+<li>Write an <code>nn.Module</code> with input dimension 2 and output dimension 2: 2 hidden layers of 30 neurons with <code>tanh</code>. Hyperparameters come later in task 7, so don't tune anything yet.</li>
+<li>Write <code>displacement(model, X, bc)</code> using the table above, with <code>bc ∈ {"left", "bottom"}</code>.</li>
+<li>Train with Adam (lr 1e-3) for about 3000 iterations, using <code>potential_energy(u, X, "tension")</code> as the loss, with the left end clamped.</li>
+<li>Print the loss every 500 iterations.</li>
+</ol>
+<p>Try it yourself first. The traps are listed below the solution.</p>
+</div>
+
+<details>
+<summary>Show a reference solution</summary>
+<pre><code>import torch.nn as nn
+L, H = 5.0, 3.0
+
+class DEMNet(nn.Module):
+    """Input: points X (N,2). Output: raw displacement N(X) (N,2), before the BC transform (task 5a)."""
+    def __init__(self, width=30, depth=2, act=nn.Tanh):
+        super().__init__()
+        layers, d_in = [], 2
+        for _ in range(depth):
+            layers += [nn.Linear(d_in, width), act()]
+            d_in = width
+        layers += [nn.Linear(d_in, 2)]
+        self.net = nn.Sequential(*layers)
+    def forward(self, X):
+        return self.net(X)
+
+def displacement(model, X, bc="left"):
+    """Applies the Dirichlet transform: u = g(X) * N(X), with g = 0 on the clamped edge."""
+    g = X[:, 0:1] / L if bc == "left" else X[:, 1:2] / H
+    return g * model(X)
+
+model = DEMNet().double()                  # X is float64, so the weights must be float64 too
+opt = torch.optim.Adam(model.parameters(), lr=1e-3)
+for it in range(3001):
+    u = displacement(model, X, "left")
+    loss = potential_energy(u, X, "tension")
+    opt.zero_grad(); loss.backward(); opt.step()
+    if it % 500 == 0:
+        print(it, loss.item())</code></pre>
+</details>
+
+<h3>Three traps</h3>
+<ul>
+<li><b>dtype error</b> (<code>mat1 and mat2 must have the same dtype</code>): your <code>X</code> comes from NumPy, so it is float64, but <code>nn.Linear</code> is float32. Fix: <code>model.double()</code>.</li>
+<li><b>Differentiate with respect to the same tensor you feed in.</b> <code>compute_strain</code> calls <code>autograd.grad(u, X)</code>, so <code>u</code> must be computed from that exact <code>X</code>, the one with <code>requires_grad=True</code>.</li>
+<li><b>Gradients accumulate.</b> If you forget <code>opt.zero_grad()</code>, the steps get larger and larger and the training becomes unstable.</li>
+</ul>
+
+<h2>4 · Is it right? A one-line physics check</h2>
+<p>For a linear-elastic body with zero prescribed displacements, at equilibrium the strain energy equals <em>half</em> the work of the external loads. This is <a href="../reference/glossary.html#clapeyron">Clapeyron's theorem</a>. So once training is done:</p>
+<pre><code>U = strain_energy(u, X); W = external_work(u, "tension")
+print(U / W)     # should be ≈ 0.500, and Π ≈ −U</code></pre>
+<p>Rough numbers from my own check (60×60 grid, same network): <b>Π ≈ −0.81</b>, U/W = 0.500, mean u<sub>x</sub> on the right edge ≈ <b>0.49</b>. Plausibility check: a bar in uniform tension with ε<sub>xx</sub> = 0.1 over L = 5 would stretch 0.5. The clamp stops the lateral contraction at the left end, which makes the plate slightly stiffer, so you get a little less than 0.5. This is your first <em>validation</em> argument for the report (task 8).</p>
+<p class="sidenote">A ratio U/W far from 0.5 means you have not converged yet, or that U and W use different integration rules or grids. A negative loss is expected: Π at the minimum equals −U, which is below zero.</p>
+
+<h2>5 · Retrieval check</h2>
+<div class="quiz">
+  <div class="q" data-answer="0">
+    <p>Why must the Dirichlet condition be built into the network output, but the Neumann load need not be?</p>
+    <button class="opt">Traction already enters the energy through external work</button>
+    <button class="opt">Optimizers cannot see points lying on the boundary</button>
+    <button class="opt">Dirichlet conditions only matter for the shear case</button>
+    <div class="why">Neumann conditions are natural: the traction appears in W. Dirichlet conditions are essential: they decide which fields are admissible, and Π is minimised only over admissible fields.</div>
+  </div>
+  <div class="q" data-answer="1">
+    <p>The plate (length L, height H) is clamped at its bottom end. Which transform enforces this?</p>
+    <button class="opt">u = (x / L) · N(x, y)</button>
+    <button class="opt">u = (y / H) · N(x, y)</button>
+    <button class="opt">u = (1 − y / H) · N</button>
+    <div class="why">The factor must vanish on y = 0. The factor 1 − y/H vanishes on the top edge instead, and x/L vanishes on the left edge.</div>
+  </div>
+  <div class="q" data-answer="2">
+    <p>After training to convergence, how are U and W related?</p>
+    <button class="opt">U = 2 · W</button>
+    <button class="opt">U = 1 · W</button>
+    <button class="opt">U = W / 2</button>
+    <div class="why">Clapeyron's theorem (linear elasticity, zero prescribed displacements): 2U = W, so Π = U − W = −U.</div>
+  </div>
+  <div class="q" data-answer="1">
+    <p>You remove the clamp transform and train under tension. What happens?</p>
+    <button class="opt">Converges anyway: energy minimisation finds the clamp</button>
+    <button class="opt">Diverges: rigid translation lowers Π without limit</button>
+    <button class="opt">Stalls: tanh activations saturate near the edges</button>
+    <div class="why">A rigid shift in the load direction raises W without causing any strain energy, so Π is unbounded below.</div>
+  </div>
+  <div class="score"></div>
+</div>
+
+<h2>Read next</h2>
+<p><b>Primary source:</b> <a href="https://arxiv.org/abs/1908.10407">Samaniego et al., "An energy approach to the solution of PDEs in computational mechanics via machine learning" (arXiv:1908.10407)</a>. Read the introduction and the deep energy method section on linear elasticity. It is also the citation to use in your report for "energy as the loss" and the boundary-condition transform.</p>
+<p class="sidenote">For how the course team itself sets up "neural FEM", skim <a href="https://arxiv.org/abs/2307.02494">Hildebrand &amp; Klinge (arXiv:2307.02494)</a>. It will help with task 8.</p>
+
+<footer class="ask">
+<b>Stuck or unsure?</b> Ask Claude, your teacher in this workspace, about anything here, for example "why is it ½σ:ε?", "what does <code>create_graph=True</code> do?", or "my U/W is 0.47, is that ok?". Paste your error message or your numbers.
+</footer>
+
+<nav class="course">
+  <span>← Start of course</span>
+  <a href="0002-rbf-network-analytic-derivatives.html">Lesson 2: RBF network, analytic derivatives →</a>
+</nav>
+</main>
+<script src="../assets/quiz.js"></script>
+</body>
+</html>

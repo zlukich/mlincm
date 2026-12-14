@@ -1,0 +1,183 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lesson 2 · An RBF network with analytic derivatives</title>
+<link rel="stylesheet" href="../assets/style.css">
+</head>
+<body>
+<main>
+<header class="lesson">
+  <div class="kicker">Lesson 2 · HA3 task 5b, part 1 · about 30 minutes</div>
+  <h1>Swap the deep network for Gaussian bumps, and differentiate them by hand</h1>
+  <p class="lede">An RBF network is a weighted sum of fixed bell-shaped kernels. Because each kernel is a known formula, you can write down its derivative exactly, so the strain no longer needs autograd. At the end of this lesson your RBFNN trains on the same energy as your NN.</p>
+  <p class="meta">Builds on: <a href="0001-energy-is-the-loss.html">Lesson 1</a> · Uses: <a href="../reference/glossary.html">Glossary</a> · <a href="../reference/rbf-cheatsheet.html">RBF cheat sheet</a></p>
+</header>
+
+<h2>1 · What an RBF network is</h2>
+<p>An RBF network has a single hidden layer. Each hidden neuron is a <a href="../reference/glossary.html#kernel">kernel</a>: a bump centred at a fixed point \(\mathbf c_k\) that responds to the distance \(\lVert \mathbf x-\mathbf c_k\rVert\). The output is a weighted sum of the kernels (<a href="https://apps.dtic.mil/sti/pdfs/ADA196234.pdf">Broomhead &amp; Lowe 1988</a>). For the plate, with the clamp factor \(g\) from Lesson 1 included:</p>
+\[ \mathbf u(x,y) \;=\; g(x,y)\sum_{k=1}^{K} \mathbf w_k\,\varphi_k(x,y),\qquad \varphi_k(x,y)=\exp\!\Big(-\frac{(x-c_{x,k})^2+(y-c_{y,k})^2}{2s^2}\Big) \]
+<ul>
+<li><b>Centres</b> \(\mathbf c_k\): an equidistant grid with spacing \(h\) over the plate. These are fixed, not trained.</li>
+<li><b>Width</b> \(s=\alpha h\): the shape factor \(\alpha\) says how much neighbouring bumps overlap. Both \(h\) and \(\alpha\) are hyperparameters.</li>
+<li><b>Weights</b> \(\mathbf w_k\in\mathbb R^2\), one per kernel for \(u_x\) and \(u_y\): <em>the only trained parameters</em>.</li>
+</ul>
+<p class="sidenote">The course team calls this variant the <em>Shallow Energy Method</em> (SEM): a single hidden layer with RBF activation in place of the deep network (<a href="https://arxiv.org/abs/2307.02494">Hildebrand &amp; Klinge, §3.2</a>, citing <a href="https://doi.org/10.1007/s00707-022-03174-x">Liang et al. 2022</a>). Liang et al. integrate numerically; your task sheet asks for analytic derivatives <em>and</em> analytic integrals. This lesson covers the derivatives and <a href="0003-rbf-analytic-integrals.html">Lesson 3</a> the integrals.</p>
+
+<h2>2 · The trick that makes everything easy: separability</h2>
+<p>A 2D Gaussian is the product of two 1D Gaussians:</p>
+\[ \varphi_k(x,y)=a_i(x)\,b_j(y),\qquad a_i(x)=e^{-(x-c_{x,i})^2/2s^2},\quad b_j(y)=e^{-(y-c_{y,j})^2/2s^2} \]
+<p>Kernel \(k\) is the pair \((i,j)\): centre column \(i\), centre row \(j\). This is the same <code>k = i·ny + j</code> flattening as your grid. So you only ever handle <b>1D functions</b>, and their derivative is the chain rule once:</p>
+\[ a_i'(x) = -\frac{x-c_{x,i}}{s^2}\,a_i(x) \]
+
+<div class="box key">
+<h3>The clamp factor goes into the 1D function</h3>
+<p>For a clamped left end, \(g=x/L\) depends only on \(x\), so absorb it into the x-factor: \(A_i(x)=\tfrac{x}{L}a_i(x)\). The product rule (the one from Lesson 1) then gives</p>
+\[ A_i'(x)=\frac{a_i(x)}{L}+\frac{x}{L}\,a_i'(x) \]
+<p>For a clamped bottom end, do the same with \(y/H\) in the y-factor. Everything stays a product \(A_i(x)\,B_j(y)\).</p>
+</div>
+
+<h2>3 · Strain as matrix products</h2>
+<p>Evaluate all kernels at all \(N\) sample points once and store them as matrices of shape \((N,K)\):</p>
+\[ \Phi_{nk}=A_i(x_n)B_j(y_n),\qquad \Phi^{x}_{nk}=A_i'(x_n)B_j(y_n),\qquad \Phi^{y}_{nk}=A_i(x_n)B_j'(y_n) \]
+<p>With the weights \(W\) of shape \((K,2)\), the displacement and its gradient are plain matrix products:</p>
+\[ \mathbf u=\Phi W,\qquad \partial_x\mathbf u=\Phi^xW,\qquad \partial_y\mathbf u=\Phi^yW \]
+<p>and then \(\varepsilon_{xx}=\partial_xu_x,\ \varepsilon_{yy}=\partial_yu_y,\ \varepsilon_{xy}=\tfrac12(\partial_yu_x+\partial_xu_y)\), exactly as in your <code>compute_strain</code>.</p>
+<p><b>Why precompute:</b> \(\Phi,\Phi^x,\Phi^y\) depend only on the points, not on \(W\). Compute them once before the loop. Each training step is then just three matrix products.</p>
+
+<h2>4 · See the hyperparameters at work (1D)</h2>
+<p>Below, the 1D version (\(u=\tfrac{x}{L}\sum_k w_k a_k\)) is fitted to a bar in uniform tension, \(u=0.1x\). The top plot shows \(u\) and the bottom plot the <b>strain</b>, which is what the energy sees. Before touching the controls, predict what happens to the strain ripples when you make \(h\) smaller while keeping \(\alpha=0.5\). Then try it, and slowly raise \(\alpha\).</p>
+<div class="box"><div class="rbf1d" data-L="5" data-target="bar"></div></div>
+<details>
+<summary>What you should have seen</summary>
+<ul>
+<li><b>Narrow kernels (α ≲ 1):</b> \(u\) looks fine, but the strain ripples badly. Refining \(h\) at fixed \(\alpha\) makes the ripples <em>worse</em>: their size in \(u\) stays the same, but the slope scales like \(1/h\).</li>
+<li><b>Wide kernels (α ≈ 1.5–2.5):</b> the strain becomes smooth, but the weights grow huge and nearly cancel each other. This is ill-conditioning, which <a href="0003-rbf-analytic-integrals.html">Lesson 3</a> measures. Choosing between "accurate" and "well-conditioned" is the classic RBF trade-off (<a href="https://www.colorado.edu/amath/sites/default/files/attached-files/siscmanuscript.pdf">Fornberg, Larsson &amp; Flyer</a>; Fasshauer, <em>Meshfree Approximation Methods with MATLAB</em>, §1.5).</li>
+</ul>
+</details>
+
+<h2>5 · Your turn: the RBFNN in <code>DEM.ipynb</code></h2>
+<div class="box task">
+<h3>Task (≈ 20 min)</h3>
+<ol>
+<li>Write <code>RBFNN(h, alpha, bc)</code> with fixed centre vectors <code>cx</code>, <code>cy</code> and a trainable weight matrix <code>w</code> of shape (K, 2), initialised to zero.</li>
+<li>Write <code>basis(X)</code>, which returns \(\Phi,\Phi^x,\Phi^y\) using the formulas above, with the clamp factor folded in.</li>
+<li><b>Feedback loop:</b> give <code>w</code> random values, compute \(\partial_xu_x\) analytically <em>and</em> with autograd (your old <code>compute_strain</code>), and print the maximum difference. It must be around 1e-15. If it isn't, your derivative formula is wrong.</li>
+<li>Train with Adam (lr 1e-2), using <code>strain_energy(eps)</code> with trapezoid integration and your <code>external_work</code>. Start with h = 0.5, α = 1.5, tension, clamped left.</li>
+</ol>
+</div>
+
+<details>
+<summary>Show a reference solution</summary>
+<pre><code>L, H = 5.0, 3.0
+
+class RBFNN(nn.Module):
+    """Shallow energy net (task 5b). Input: points X (N,2). Output: u (N,2) = g * sum_k w_k phi_k.
+    Gaussian kernels on an equidistant grid, spacing h, width s = alpha*h. Only w is trained."""
+    def __init__(self, h=0.5, alpha=1.5, bc="left"):
+        super().__init__()
+        self.cx = torch.linspace(0, L, round(L/h)+1, dtype=torch.float64)   # centres in x
+        self.cy = torch.linspace(0, H, round(H/h)+1, dtype=torch.float64)   # centres in y
+        self.s, self.bc = alpha*h, bc                                       # kernel width s
+        self.w = nn.Parameter(torch.zeros(len(self.cx)*len(self.cy), 2, dtype=torch.float64))
+
+    def basis(self, X):
+        """Returns Phi, Phi_x, Phi_y (N,K): kernel values and analytic x/y-derivatives incl. clamp factor."""
+        x, y = X[:, 0:1], X[:, 1:2]
+        a  = torch.exp(-(x - self.cx)**2 / (2*self.s**2)); da = -(x - self.cx)/self.s**2 * a   # a_i, a_i'
+        b  = torch.exp(-(y - self.cy)**2 / (2*self.s**2)); db = -(y - self.cy)/self.s**2 * b   # b_j, b_j'
+        if self.bc == "left": a, da = x/L*a, a/L + x/L*da      # A = (x/L) a,  A' = a/L + (x/L) a'
+        else:                 b, db = y/H*b, b/H + y/H*db      # B = (y/H) b,  B' = b/H + (y/H) b'
+        outer = lambda p, q: (p[:, :, None] * q[:, None, :]).reshape(len(X), -1)   # k = i*my + j
+        return outer(a, b), outer(da, b), outer(a, db)
+
+    def u_and_strain(self, B):
+        """Input: B = basis(X). Output: u (N,2), eps (N,2,2)."""
+        Phi, Phix, Phiy = B
+        Gx, Gy = Phix @ self.w, Phiy @ self.w                  # du/dx, du/dy, each (N,2)
+        exx, eyy, exy = Gx[:, 0], Gy[:, 1], 0.5*(Gy[:, 0] + Gx[:, 1])
+        eps = torch.stack([torch.stack([exx, exy], 1), torch.stack([exy, eyy], 1)], 1)
+        return Phi @ self.w, eps
+
+def strain_energy_eps(eps):
+    """Trapezoid integral of psi = 1/2 sigma:eps on the (nx,ny) grid (reuses hookes_law)."""
+    psi = 0.5*(hookes_law(eps)*eps).sum(dim=(1, 2)).reshape(nx, ny)
+    return torch.trapezoid(torch.trapezoid(psi, dx=dy, dim=1), dx=dx)
+
+# --- feedback: analytic vs autograd ---
+m = RBFNN()
+with torch.no_grad(): m.w.normal_()
+Xg = X.detach().clone().requires_grad_(True)
+u, eps = m.u_and_strain(m.basis(Xg))
+dux_dx = torch.autograd.grad(u[:, 0].sum(), Xg)[0][:, 0]
+print((eps[:, 0, 0] - dux_dx).abs().max())     # ≈ 1e-15
+
+# --- training ---
+rbf = RBFNN(h=0.5, alpha=1.5, bc="left")
+B = rbf.basis(X.detach())                        # once: independent of w
+opt = torch.optim.Adam(rbf.parameters(), lr=1e-2)
+for it in range(5001):
+    u, eps = rbf.u_and_strain(B)
+    loss = strain_energy_eps(eps) - external_work(u, "tension")
+    opt.zero_grad(); loss.backward(); opt.step()</code></pre>
+</details>
+
+<h3>Check your numbers</h3>
+<table>
+<tr><th>Case (h = 0.5, α = 1.5, Adam 1e-2)</th><th>Π after 1000</th><th>Π after 5000</th><th>exact minimum for this basis</th></tr>
+<tr><td>tension, clamped left</td><td>−0.800</td><td>−0.807</td><td>−0.809</td></tr>
+<tr><td>shear, clamped bottom</td><td>−1.846</td><td>−1.882</td><td>−1.909</td></tr>
+</table>
+<p class="sidenote">From my runs on your 100×100 grid. The NN reached −0.812 (tension). Adam crawls toward the RBF minimum. That's the ill-conditioning from section 4, and <a href="0003-rbf-analytic-integrals.html">Lesson 3</a> shows how to get the exact minimum directly. Note what has <em>not</em> changed: the clamp, the energy and the loss are all the same as in Lesson 1. Only the ansatz for \(\mathbf u\) is new.</p>
+
+<h2>6 · Retrieval check</h2>
+<div class="quiz">
+  <div class="q" data-answer="1">
+    <p>How does the RBFNN obtain \(\partial u_x/\partial x\)?</p>
+    <button class="opt">Differentiate the trapezoid sum of all kernel values</button>
+    <button class="opt">Sum the weights times each kernel's x-derivative formula</button>
+    <button class="opt">Approximate it by finite differences between neighbouring grid points</button>
+    <div class="why">u is linear in the weights, so ∂u/∂x = Σ w_k ∂φ_k/∂x = Φˣ W, with ∂φ_k/∂x known in closed form.</div>
+  </div>
+  <div class="q" data-answer="2">
+    <p>Clamped left: \(A(x)=\tfrac{x}{L}a(x)\). What is \(A'(x)\)?</p>
+    <button class="opt">a′(x)/L + (x/L)·a(x)</button>
+    <button class="opt">a(x)/L − (x/L)·a′(x)</button>
+    <button class="opt">a(x)/L + (x/L)·a′(x)</button>
+    <div class="why">Product rule: (x/L)′·a + (x/L)·a′ = a/L + (x/L)·a′.</div>
+  </div>
+  <div class="q" data-answer="0">
+    <p>The kernels are much narrower than their spacing (α = 0.3). What happens for a uniform-strain field?</p>
+    <button class="opt">Strain ripples between kernels and the energy rises</button>
+    <button class="opt">Optimizer converges faster and the energy becomes exact</button>
+    <button class="opt">Nothing changes because the weights compensate for width</button>
+    <div class="why">Separated bumps cannot form a straight line. The ripple in u becomes a large ripple in its slope (the strain), which costs strain energy.</div>
+  </div>
+  <div class="q" data-answer="1">
+    <p>Why compute Φ, Φˣ, Φʸ once, before the training loop?</p>
+    <button class="opt">Autograd cannot differentiate through the exponential kernel function</button>
+    <button class="opt">The basis depends only on points, not weights</button>
+    <button class="opt">PyTorch requires constant tensors inside an optimizer loop</button>
+    <div class="why">The centres and widths are fixed, so the basis matrices never change while training. Only W changes.</div>
+  </div>
+  <div class="score"></div>
+</div>
+
+<h2>Read next</h2>
+<p><b>Primary source:</b> Fornberg, Larsson &amp; Flyer, <a href="https://www.colorado.edu/amath/sites/default/files/attached-files/siscmanuscript.pdf">"Stable computations with Gaussian radial basis functions"</a>. Read the introduction: it explains in a few pages why Gaussian RBFs are accurate but ill-conditioned when wide. You will need that argument for your hyperparameter discussion in task 7.</p>
+
+<footer class="ask">
+<b>Stuck or unsure?</b> Ask Claude, for example "why is k = i·my + j?", "my autograd check gives 1e-3, where's the bug?", or "should centres sit exactly on the boundary?".
+</footer>
+
+<nav class="course">
+  <a href="0001-energy-is-the-loss.html">← Lesson 1: The energy is the loss</a>
+  <a href="0003-rbf-analytic-integrals.html">Lesson 3: Analytic integrals →</a>
+</nav>
+</main>
+<script src="../assets/quiz.js"></script>
+<script src="../assets/rbf1d.js"></script>
+<script src="../assets/math.js"></script>
+</body>
+</html>
